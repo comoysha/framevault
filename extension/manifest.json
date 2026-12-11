@@ -1,0 +1,79 @@
+{
+  "manifest_version": 3,
+  "name": "FrameVault",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "downloads",
+    "scripting",
+    "tabs",
+    "webRequest",
+    "offscreen",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup/popup.html"
+  },
+  "options_page": "options/options.html",
+  "commands": {
+    "capture-frame": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+S",
+        "mac": "Command+Shift+S"
+      },
+      "description": "Capture frame"
+    },
+    "capture-cover": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+C",
+        "mac": "Command+Shift+C"
+      },
+      "description": "Capture cover"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "page-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "core/seek.js",
+        "core/storyboard.js",
+        "core/capture.js",
+        "core/subtitle.js",
+        "adapters/custom-rules.js",
+        "adapters/generic.js",
+        "adapters/youtube.js",
+        "adapters/bilibili.js",
+        "adapters/index.js",
+        "content.js"
+      ],
+      "css": [
+        "panel.css"
+      ],
+      "all_frames": true
+    }
+  ]
+}

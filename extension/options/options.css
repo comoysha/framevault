@@ -1,0 +1,14 @@
+:root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #151922; color: #f3f6fa; }
+body { margin: 0; }
+main { margin: 36px auto; padding: 0 20px; max-width: 670px; }
+h1, h2 { line-height: 1.2; }
+h2 { margin-top: 24px; font-size: 17px; }
+label { display: grid; margin-bottom: 12px; gap: 4px; }
+input, textarea, button { font: inherit; border-radius: 7px; border: 1px solid #59697e; background: #232d3b; color: inherit; padding: 8px; }
+button { cursor: pointer; }
+button:hover { background: #354f76; }
+output { margin-left: 10px; }
+.popup { width: 220px; padding: 14px; }
+.popup h1 { font-size: 17px; margin: 0 0 12px; }
+.popup button { display: block; width: 100%; margin-bottom: 7px; text-align: left; }
+.popup output { margin: 0; display: block; }

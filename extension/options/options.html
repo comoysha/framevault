@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FrameVault settings</title><link rel="stylesheet" href="options.css">
+<script src="../adapters/custom-rules.js" defer></script><script src="options.js" defer></script>
+</head>
+<body><main><h1>FrameVault settings</h1>
+<form>
+  <h2>Local Companion</h2>
+  <label>Port <input name="port" type="number" min="1" max="65535" required></label>
+  <label>Pairing token <input name="token" type="password" autocomplete="off"></label>
+  <h2>Custom site rules</h2>
+  <p>Paste a JSON array or import a JSON file. Rules are stored in this Chrome profile. Use a hostname and optionally add a name or CSS selectors.</p>
+  <label>Import JSON <input id="import" type="file" accept=".json,application/json"></label>
+  <label>Site rules JSON <textarea name="rules" rows="12" spellcheck="false"
+    placeholder='[{"hostname":"example.com","videoSelector":"video","coverSelector":"meta[property=og:image]"}]'></textarea></label>
+  <button type="submit">Save settings</button>
+  <output aria-live="polite"></output>
+</form></main></body></html>
