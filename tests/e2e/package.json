@@ -1,0 +1,7 @@
+{
+  "name": "framevault-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "playwright test extension.spec.mjs --output=node_modules/.framevault-test-results" },
+  "devDependencies": { "@playwright/test": "1.57.0" }
+}
