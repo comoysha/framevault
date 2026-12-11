@@ -61,7 +61,7 @@ test('the fixture loads and seeks from the query timestamp', async ({ page }) =>
   await expectSeek(page, `${origin}/mock-video.html?t=12`);
 });
 
-test('the extension seeks, captures a frame and saves it to the library', async () => {
+test('the extension seeks, captures a frame and saves it to the library', async ({ page: library }) => {
   expect(existsSync(manifest), 'Extension checkout is absent.').toBe(true);
   const profile = await mkdtemp(join(tmpdir(), 'framevault-extension-'));
   let context;
@@ -72,12 +72,12 @@ test('the extension seeks, captures a frame and saves it to the library', async 
       args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
     });
     const page = context.pages()[0] ?? await context.newPage();
-    // Fulfill a public-address page locally so capture exercises source URL validation.
-    const sourceUrl = 'http://93.184.215.14/mock-video.html?t=12&extensionOnly=1';
-    await page.route(sourceUrl, (route) => route.fulfill({
-      path: fixture, contentType: 'text/html',
-    }));
+    const sourceUrl = `${origin}/mock-video.html?t=12&extensionOnly=1`;
     await expectSeek(page, sourceUrl);
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    });
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     const options = await context.newPage();
     await options.goto(new URL('/options/options.html', worker.url()).href);
@@ -89,9 +89,9 @@ test('the extension seeks, captures a frame and saves it to the library', async 
     expect(result).toMatchObject({ destination: 'library' });
     const [asset] = app.locals.db.list();
     expect(asset).toMatchObject({ type: 'frame', source_url: sourceUrl, timestamp_sec: 12 });
-    await page.goto(origin);
-    await expect(page.getByRole('article').filter({ hasText: 'FrameVault video fixture' })).toBeVisible();
-    expect((await page.request.get(`${origin}/api/thumb/${asset.id}`)).ok()).toBe(true);
+    await library.goto(origin);
+    await expect(library.getByRole('article').filter({ hasText: 'FrameVault video fixture' })).toBeVisible();
+    expect((await library.request.get(`${origin}/api/thumb/${asset.id}`)).ok()).toBe(true);
   } finally {
     await context?.close();
     await rm(profile, { recursive: true, force: true });

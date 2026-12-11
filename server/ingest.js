@@ -2,17 +2,21 @@ import { Router, json, raw } from 'express';
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { decodeImage, muxClip } from './media.js';
-import { existingSafePath, httpError, safePath, safeSegment, validateRemoteMediaUrl } from './security.js';
+import { existingSafePath, httpError, safePath, safeSegment } from './security.js';
 
 export function inputText(value, name, max = 1000) {
   if (typeof value !== 'string' || value.length > max) throw httpError(400, 'Invalid ' + name);
   return value.trim();
 }
 
-async function metadata(body) {
+function metadata(body) {
   const site = safeSegment(body.site);
   const source = body.sourceUrl == null || body.sourceUrl === '' ? null :
-    await validateRemoteMediaUrl(inputText(body.sourceUrl, 'sourceUrl', 8192));
+    URL.parse(inputText(body.sourceUrl, 'sourceUrl', 8192));
+  if (body.sourceUrl != null && body.sourceUrl !== '' &&
+      (!source || !['http:', 'https:'].includes(source.protocol) || source.username || source.password)) {
+    throw httpError(400, 'Invalid sourceUrl');
+  }
   return {
     site,
     source_url: source?.href ?? null,
@@ -56,7 +60,7 @@ export function ingestRouter(config, db) {
     if (typeof encoded !== 'string' || !encoded || encoded.length % 4 === 1 ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw httpError(400, 'Invalid image base64');
     if (match && body.mimeType && match[1] !== body.mimeType) throw httpError(400, 'Conflicting image MIME types');
-    const fields = await metadata(body);
+    const fields = metadata(body);
     const timestamp = seconds(body.timestampSec);
     const image = await decodeImage(Buffer.from(encoded, 'base64'), body.mimeType ?? match?.[1]);
     const paths = await assetPaths(config, fields.site, image.format, 'webp');
@@ -99,7 +103,7 @@ export function ingestRouter(config, db) {
     const start = seconds(body.clipStartSec);
     const end = seconds(body.clipEndSec);
     if (start !== null && end !== null && end <= start) throw httpError(400, 'Invalid clip interval');
-    const fields = await metadata(body);
+    const fields = metadata(body);
     if (jobs.has(id)) throw httpError(409, 'Upload job already exists');
     if (jobs.size >= 8) throw httpError(429, 'Too many active uploads');
     const job = { fields, start, end, size: 0, busy: true };

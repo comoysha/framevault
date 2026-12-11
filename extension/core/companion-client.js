@@ -22,7 +22,12 @@
       error.unreachable = true;
       throw error;
     }
-    if (!response.ok) throw new Error('Companion returned HTTP ' + response.status + '. Check pairing and server status.');
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      const detail = [payload?.error, payload?.message].find(value => typeof value === 'string' && value.trim());
+      const reason = detail ?? 'Check pairing and server status.';
+      throw new Error('Companion returned HTTP ' + response.status + '. ' + reason);
+    }
     return response.json();
   };
 })();

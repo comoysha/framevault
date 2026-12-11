@@ -33,7 +33,7 @@ test('network policy rejects local, private, mixed DNS and unsafe URLs', async (
   for (const url of ['file:///tmp/file', 'https://user:pass@example.com',
     'http://localhost.', 'http://2130706433', 'http://10.1.2.3',
     'http://169.254.169.254', 'http://[::ffff:7f00:1]', 'http://[fc00::1]',
-    'http://[fe80::1]', 'http://100.64.0.1']) {
+    'http://[fe80::1]', 'http://100.64.0.1', 'http://198.18.0.1']) {
     await assert.rejects(validateRemoteMediaUrl(url), { status: 400 });
   }
   const publicIp = { address: '8.8.8.8' };
@@ -83,13 +83,19 @@ test('pairing, image ingest, media and library routes', async t => {
   assert.equal((await request('/api/pairing/info')).status, 200);
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC';
   const body = { dataUrl: 'data:image/png;base64,' + png, type: 'frame', site: 'example',
-    sourceUrl: 'https://8.8.8.8/watch', title: 'City lights', timestampSec: 3 };
+    sourceUrl: 'http://198.18.0.1/watch', title: 'City lights', timestampSec: 3 };
   assert.equal((await request('/api/ingest/image', 'POST', body)).status, 401);
   assert.equal((await request('/api/ingest/image', 'POST', body, 'incorrect')).status, 401);
   assert.equal((await request('/api/ingest/image', 'POST', { ...body, site: '../escape' }, config.token)).status, 400);
+  for (const sourceUrl of ['not a URL', 'file:///tmp/file', 'https://user:pass@example.com']) {
+    const rejected = await request('/api/ingest/image', 'POST', { ...body, sourceUrl }, config.token);
+    assert.equal(rejected.status, 400);
+    assert.deepEqual(await rejected.json(), { error: 'Invalid sourceUrl' });
+  }
   const inserted = await request('/api/ingest/image', 'POST', body, config.token);
   const asset = await inserted.json();
   assert.equal(inserted.status, 201, JSON.stringify(asset));
+  assert.equal(asset.source_url, body.sourceUrl);
   assert.equal(asset.width, 1);
   assert.equal(asset.height, 1);
   assert.equal(asset.timestamp_sec, 3);

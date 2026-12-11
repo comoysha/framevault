@@ -38,7 +38,7 @@ In Extension Options, paste a JSON array into **Site rules JSON**, or import a J
 ## Architecture
 
 - `extension/` contains the Manifest V3 extension, site adapters, capture controls, and HLS uploader.
-- `server/` contains the loopback companion. It accepts token-authenticated writes, stores metadata in SQLite, creates thumbnails with sharp, and assembles clips with FFmpeg. The default media and database locations are under `data/`.
+- `server/` contains the loopback companion. It accepts token-authenticated writes, stores metadata in SQLite, creates thumbnails with sharp, and assembles clips with FFmpeg. Source page links are stored as metadata and validated as HTTP or HTTPS URLs without credentials. Capture does not require the companion to resolve those links. The default media and database locations are under `data/`.
 - `web/` contains the React library. The companion serves its production build from `web/dist` and exposes the library API on the same origin.
 
 ## Verification
