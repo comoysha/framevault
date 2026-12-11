@@ -6,8 +6,10 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test",
-    "test:server": "node --test tests/unit/server.test.js"
+    "test": "node --test tests/unit/*.test.js",
+    "test:server": "node --test tests/unit/server.test.js",
+    "build": "npm --prefix web run build",
+    "test:e2e": "npm --prefix tests/e2e test"
   },
   "dependencies": {
     "better-sqlite3": "^12.0.0",

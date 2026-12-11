@@ -32,7 +32,7 @@ function capturedAt(asset) {
 function AssetCard({ asset, onPreview, onEdit }) {
   const [image, setImage] = useState(() => api.thumb(asset.id));
   const title = titleOf(asset);
-  const source = jumpUrl(asset.source_url, asset.timestamp_sec);
+  const source = jumpUrl(asset.source_url, asset.clip_start_sec ?? asset.timestamp_sec);
   const clip = asset.type === 'clip';
   const artwork = <>
     {image && <img src={image} alt="" loading="lazy" onError={() =>
