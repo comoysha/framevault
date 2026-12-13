@@ -1,0 +1,6 @@
+{
+  "base_branch": "main",
+  "merge": {
+    "checks": "sh -ec 'main=\"${DP_MAIN_ROOT:-$(cd \"$(git rev-parse --git-common-dir)/..\" && pwd)}\"; clean=\"\"; trap \"[ -z \\\"\\$clean\\\" ] || rm -f \\$clean\" EXIT; for d in node_modules web/node_modules; do if [ ! -e \"$d\" ] && [ -d \"$main/$d\" ]; then ln -s \"$main/$d\" \"$d\"; clean=\"$clean $d\"; fi; done; npm test && npm run build'"
+  }
+}
