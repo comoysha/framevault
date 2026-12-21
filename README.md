@@ -56,3 +56,7 @@ FRAMEVAULT_EXTENSION_DIR="$PWD/extension" npm run test:e2e
 The unit suite covers the companion and extension helpers, including FFmpeg ingest for MPEG-TS and fragmented MP4. The browser suite uses Chromium with the unpacked extension and a temporary companion library to check video seeking, frame capture, and library interactions. Use `npm run dev` to run the companion with server-side file watching.
 
 If Chromium is installed separately, set `FRAMEVAULT_CHROMIUM_EXECUTABLE` to the executable path for Chromium or Chrome for Testing.
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
