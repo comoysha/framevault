@@ -67,8 +67,10 @@ export function ingestRouter(config, db) {
     try {
       await writeFile(paths.file_path, Buffer.from(encoded, 'base64'), { flag: 'wx' });
       await writeFile(paths.thumb_path, image.thumbnail, { flag: 'wx' });
-      res.status(201).json(db.create({ ...fields, ...paths, type: body.type,
-        timestamp_sec: timestamp, width: image.width, height: image.height }));
+      const asset = db.create({ ...fields, ...paths, type: body.type,
+        timestamp_sec: timestamp, width: image.width, height: image.height });
+      if (!db.getMeta('paired_at')) db.setMeta('paired_at', new Date().toISOString());
+      res.status(201).json(asset);
     } catch (error) {
       await Promise.all([remove(paths.file_path), remove(paths.thumb_path)]);
       throw error;
@@ -158,6 +160,7 @@ export function ingestRouter(config, db) {
       if (!media.thumb_path) await remove(paths.thumb_path);
       const asset = db.create({ ...job.fields, ...paths, ...media, type: 'clip',
         clip_start_sec: job.start, clip_end_sec: job.end });
+      if (!db.getMeta('paired_at')) db.setMeta('paired_at', new Date().toISOString());
       res.status(201).json(asset);
     } catch (error) {
       if (paths) await Promise.all([remove(paths.file_path), remove(paths.thumb_path)]);

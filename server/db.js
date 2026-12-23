@@ -19,6 +19,10 @@ export function openDb(filename) {
       tag_id INTEGER REFERENCES tags(id) ON DELETE CASCADE,
       PRIMARY KEY (asset_id, tag_id)
     );
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
   const select = `SELECT assets.*, (SELECT json_group_array(name) FROM (
     SELECT tags.name FROM asset_tags JOIN tags ON tags.id = asset_tags.tag_id
@@ -71,6 +75,18 @@ export function openDb(filename) {
     removeTag(id, name) {
       db.prepare('DELETE FROM asset_tags WHERE asset_id = ? AND tag_id = (SELECT id FROM tags WHERE name = ?)').run(id, name);
       return get(id);
+    },
+    getMeta(key) {
+      return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null;
+    },
+    setMeta(key, value) {
+      const text = String(value);
+      db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run(key, text);
+      return text;
+    },
+    deleteMeta(key) {
+      return db.prepare('DELETE FROM meta WHERE key = ?').run(key).changes;
     }
   };
 }

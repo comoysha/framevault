@@ -80,7 +80,17 @@ test('pairing, image ingest, media and library routes', async t => {
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   assert.equal((await request('/api/health')).status, 200);
-  assert.equal((await request('/api/pairing/info')).status, 200);
+  const initialInfo = await request('/api/pairing/info');
+  assert.equal(initialInfo.status, 200);
+  assert.deepEqual(await initialInfo.json(), { paired: false, tokenRequired: true, port: config.port });
+  const initialStatus = await request('/api/pairing/status');
+  assert.equal(initialStatus.status, 200);
+  assert.deepEqual(await initialStatus.json(), {
+    paired: false,
+    token: config.token,
+    port: config.port,
+    canRegenerate: true
+  });
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC';
   const body = { dataUrl: 'data:image/png;base64,' + png, type: 'frame', site: 'example',
     sourceUrl: 'http://198.18.0.1/watch', title: 'City lights', timestampSec: 3 };
@@ -95,6 +105,7 @@ test('pairing, image ingest, media and library routes', async t => {
   const inserted = await request('/api/ingest/image', 'POST', body, config.token);
   const asset = await inserted.json();
   assert.equal(inserted.status, 201, JSON.stringify(asset));
+  assert.equal((await (await request('/api/pairing/info')).json()).paired, true);
   assert.equal(asset.source_url, body.sourceUrl);
   assert.equal(asset.width, 1);
   assert.equal(asset.height, 1);
@@ -148,4 +159,165 @@ test('pairing, image ingest, media and library routes', async t => {
       if (!spawnSync('ffprobe', ['-version']).error) assert.equal(clip.duration_sec, 1);
     }
   });
+});
+
+test('meta helpers persist key-value state', () => {
+  const db = openDb(':memory:');
+  try {
+    assert.equal(db.getMeta('paired_at'), null);
+    assert.equal(db.setMeta('paired_at', '2026-01-01T00:00:00.000Z'), '2026-01-01T00:00:00.000Z');
+    assert.equal(db.getMeta('paired_at'), '2026-01-01T00:00:00.000Z');
+    assert.equal(db.setMeta('paired_at', '2026-01-02T00:00:00.000Z'), '2026-01-02T00:00:00.000Z');
+    assert.equal(db.getMeta('paired_at'), '2026-01-02T00:00:00.000Z');
+    assert.equal(db.deleteMeta('paired_at'), 1);
+    assert.equal(db.getMeta('paired_at'), null);
+  } finally {
+    db.close();
+  }
+});
+
+test('pairing verify, same-origin protection, regenerate and env-locked token', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'framevault-pairing-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const config = loadConfig({ cwd, env: {} });
+  const app = createApp(config);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const port = server.address().port;
+  const origin = 'http://127.0.0.1:' + port;
+  let closed = false;
+  const closeServer = async () => {
+    if (closed) return;
+    closed = true;
+    await new Promise(resolve => server.close(resolve));
+    app.locals.db.close();
+  };
+  t.after(closeServer);
+
+  const req = (path, { method = 'GET', body, token, headers = {} } = {}) => fetch(origin + path, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { 'X-FrameVault-Token': token } : {}),
+      ...headers
+    },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+
+  // Initially unpaired
+  assert.deepEqual(await (await req('/api/pairing/info')).json(), {
+    paired: false, tokenRequired: true, port: config.port
+  });
+  const sameOriginStatus = await req('/api/pairing/status', {
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin' }
+  });
+  assert.equal(sameOriginStatus.status, 200);
+  assert.equal(sameOriginStatus.headers.get('access-control-allow-origin'), null);
+  assert.deepEqual(await sameOriginStatus.json(), {
+    paired: false, token: config.token, port: config.port, canRegenerate: true
+  });
+
+  // Rejects extension origins, cross-site origins, and non-same-origin Sec-Fetch-Site
+  const extOrigin = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  for (const badHeaders of [
+    { Origin: extOrigin },
+    { Origin: 'https://evil.example' },
+    { Origin: 'http://127.0.0.1:9999' },
+    { Origin: 'null' },
+    { 'Sec-Fetch-Site': 'cross-site' },
+    { 'Sec-Fetch-Site': 'same-site' }
+  ]) {
+    const blockedStatus = await req('/api/pairing/status', { headers: badHeaders });
+    assert.equal(blockedStatus.status, 403, JSON.stringify(badHeaders));
+    assert.equal(blockedStatus.headers.get('access-control-allow-origin'), null);
+
+    const blockedRegen = await req('/api/pairing/regenerate', { method: 'POST', headers: badHeaders });
+    assert.equal(blockedRegen.status, 403, JSON.stringify(badHeaders));
+    assert.equal(blockedRegen.headers.get('access-control-allow-origin'), null);
+  }
+  const blockedOptions = await req('/api/pairing/status', {
+    method: 'OPTIONS',
+    headers: { Origin: extOrigin, 'Access-Control-Request-Method': 'GET' }
+  });
+  assert.equal(blockedOptions.status, 403);
+  assert.equal(blockedOptions.headers.get('access-control-allow-origin'), null);
+  const blockedTrailingSlash = await req('/api/pairing/status/', {
+    headers: { Origin: extOrigin }
+  });
+  assert.equal(blockedTrailingSlash.status, 403);
+  assert.equal(blockedTrailingSlash.headers.get('access-control-allow-origin'), null);
+
+  // Verify rejects missing/wrong token and marks paired on valid token
+  assert.equal((await req('/api/pairing/verify', { method: 'POST' })).status, 401);
+  const wrongVerify = await req('/api/pairing/verify', { method: 'POST', token: 'wrong-token' });
+  assert.equal(wrongVerify.status, 401);
+  assert.deepEqual(await wrongVerify.json(), { error: 'Invalid pairing token' });
+  assert.equal((await (await req('/api/pairing/info')).json()).paired, false);
+
+  const okVerify = await req('/api/pairing/verify', {
+    method: 'POST',
+    token: config.token,
+    headers: { Origin: extOrigin }
+  });
+  assert.equal(okVerify.status, 200);
+  assert.equal(okVerify.headers.get('access-control-allow-origin'), extOrigin);
+  assert.deepEqual(await okVerify.json(), { valid: true, paired: true, port: config.port });
+  assert.equal((await (await req('/api/pairing/info')).json()).paired, true);
+  assert.equal((await (await req('/api/pairing/status')).json()).paired, true);
+
+  // Cannot regenerate while paired without force
+  assert.equal((await req('/api/pairing/regenerate', { method: 'POST' })).status, 409);
+
+  // Force regenerate creates new token, writes 0o600, invalidates old token, resets paired
+  const regen = await req('/api/pairing/regenerate', {
+    method: 'POST',
+    body: { force: true },
+    headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin' }
+  });
+  assert.equal(regen.status, 200);
+  const regenBody = await regen.json();
+  assert.equal(regenBody.paired, false);
+  assert.equal(regenBody.port, config.port);
+  assert.match(regenBody.token, /^[0-9a-f]{64}$/);
+  assert.notEqual(regenBody.token, config.token);
+  assert.equal((await readFile(config.tokenPath, 'utf8')).trim(), regenBody.token);
+  assert.equal((await stat(config.tokenPath)).mode & 0o777, 0o600);
+  assert.equal((await (await req('/api/pairing/info')).json()).paired, false);
+
+  // Old token fails immediately; new token succeeds without restart
+  assert.equal((await req('/api/pairing/verify', { method: 'POST', token: config.token })).status, 401);
+  assert.equal((await req('/api/pairing/verify', { method: 'POST', token: regenBody.token })).status, 200);
+  assert.equal((await (await req('/api/pairing/info')).json()).paired, true);
+
+  // Pairing state persists across server restart
+  await closeServer();
+  const restartedConfig = loadConfig({ cwd, env: {} });
+  assert.equal(restartedConfig.token, regenBody.token);
+  const restartedApp = createApp(restartedConfig);
+  const restartedServer = restartedApp.listen(0, '127.0.0.1');
+  await new Promise(resolve => restartedServer.once('listening', resolve));
+  t.after(async () => {
+    await new Promise(resolve => restartedServer.close(resolve));
+    restartedApp.locals.db.close();
+  });
+  const restartedOrigin = 'http://127.0.0.1:' + restartedServer.address().port;
+  assert.equal((await (await fetch(restartedOrigin + '/api/pairing/info')).json()).paired, true);
+
+  // Env-locked FRAMEVAULT_TOKEN disables regenerate
+  const envCwd = await mkdtemp(join(tmpdir(), 'framevault-env-token-'));
+  t.after(() => rm(envCwd, { recursive: true, force: true }));
+  const envConfig = loadConfig({ cwd: envCwd, env: { FRAMEVAULT_TOKEN: 'fixed-env-token' } });
+  assert.equal(envConfig.tokenFromEnv, true);
+  const envApp = createApp(envConfig);
+  const envServer = envApp.listen(0, '127.0.0.1');
+  await new Promise(resolve => envServer.once('listening', resolve));
+  t.after(async () => {
+    await new Promise(resolve => envServer.close(resolve));
+    envApp.locals.db.close();
+  });
+  const envOrigin = 'http://127.0.0.1:' + envServer.address().port;
+  assert.equal((await (await fetch(envOrigin + '/api/pairing/status')).json()).canRegenerate, false);
+  const envRegen = await fetch(envOrigin + '/api/pairing/regenerate', { method: 'POST' });
+  assert.equal(envRegen.status, 400);
+  assert.match((await envRegen.json()).error, /FRAMEVAULT_TOKEN/);
 });

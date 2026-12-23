@@ -69,15 +69,37 @@ export async function validateRemoteMediaUrl(value, { lookupHost = lookup } = {}
   return url;
 }
 
-export function requireToken(token) {
-  const expected = Buffer.from(token);
+export function requireToken(getToken) {
+  const resolveToken = typeof getToken === 'function' ? getToken : () => getToken;
   return (req, res, next) => {
+    const token = resolveToken();
+    if (typeof token !== 'string' || !token) {
+      return next(httpError(401, 'Invalid pairing token'));
+    }
+    const expected = Buffer.from(token);
     const actual = Buffer.from(req.get('X-FrameVault-Token') || '');
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
       return next(httpError(401, 'Invalid pairing token'));
     }
     next();
   };
+}
+
+export function requireLocalWebOrigin(req, res, next) {
+  res.removeHeader('Access-Control-Allow-Origin');
+  const fetchSite = req.get('Sec-Fetch-Site')?.trim().toLowerCase();
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return next(httpError(403, 'Pairing token is only accessible from the local library page'));
+  }
+  const origin = req.get('Origin');
+  if (origin !== undefined) {
+    const parsed = URL.parse(origin);
+    const host = req.get('host');
+    if (!parsed || !host || parsed.protocol !== req.protocol + ':' || parsed.host !== host) {
+      return next(httpError(403, 'Pairing token is only accessible from the local library page'));
+    }
+  }
+  next();
 }
 
 export function requireLoopback(req, res, next) {
