@@ -4,7 +4,9 @@ import('node:test').then(async ({test}) => {
   await import('../../extension/adapters/custom-rules.js');
   await import('../../extension/core/hls-utils.js');
   await import('../../extension/core/storyboard.js');
-  const {parseTimestamp, validateSiteRules, matchesHost, publicMediaUrl, readPlaylist, sampleTimes} = globalThis.FrameVault;
+  await import('../../extension/core/companion-client.js');
+  const {parseTimestamp, validateSiteRules, matchesHost, publicMediaUrl, readPlaylist, sampleTimes,
+    companionRequest, checkCompanionStatus} = globalThis.FrameVault;
 
   test('parses deep links and gives explicit hash timestamps priority', () => {
     const parse = suffix => parseTimestamp('https://example.com/watch' + suffix);
@@ -54,5 +56,46 @@ import('node:test').then(async ({test}) => {
     assert.deepEqual(sampleTimes(0.4, 1), [0.2]);
     assert.deepEqual(sampleTimes(Infinity, 3), []);
     assert.deepEqual(sampleTimes(10, 0), []);
+  });
+
+  test('checkCompanionStatus distinguishes offline, missing token, invalid token and connected', async () => {
+    const { createServer } = await import('node:http');
+    const server = createServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/api/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/pairing/verify') {
+        if (req.headers['x-framevault-token'] === 'good-token') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ valid: true, paired: true }));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid pairing token' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    const port = server.address().port;
+    try {
+      assert.deepEqual(await checkCompanionStatus({ companionPort: port, companionToken: '' }),
+        { state: 'needs-pairing', reason: 'missing', port });
+      assert.deepEqual(await checkCompanionStatus({ companionPort: port, companionToken: 'bad-token' }),
+        { state: 'needs-pairing', reason: 'invalid', port });
+      assert.deepEqual(await checkCompanionStatus({ companionPort: port, companionToken: 'good-token' }),
+        { state: 'connected', port });
+      await assert.rejects(
+        () => companionRequest({ companionPort: port, companionToken: 'bad-token' }, '/api/pairing/verify', {}),
+        (error) => error.unauthorized === true && error.status === 401 && !error.unreachable
+      );
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+    assert.deepEqual(await checkCompanionStatus({ companionPort: port, companionToken: 'good-token' }),
+      { state: 'offline', port });
   });
 });
