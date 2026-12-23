@@ -1,6 +1,6 @@
 import { test, expect, chromium } from '@playwright/test';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,7 @@ test.beforeEach(async () => {
     uploadDir: join(dataDir, 'uploads'),
   });
   const appWrapper = express();
-  appWrapper.get('/mock-video.html', (req, res) => res.sendFile(fixture));
+  appWrapper.get('/mock-video.html', (req, res) => res.sendFile(fixture, { dotfiles: 'allow' }));
   appWrapper.use(app);
   server = createServer(appWrapper);
   await new Promise((done, reject) => {
@@ -98,33 +98,59 @@ test('the extension seeks, captures a frame and saves it to the library', async 
   }
 });
 
-test('the built library renders, filters, edits and opens a clip preview', async ({ page }) => {
+test('the built library guides pairing, filters, edits, previews and deletes assets', async ({ page }) => {
   const db = app.locals.db;
+  const framePath = join(dataDir, 'library', 'frame.png');
+  const thumbPath = join(dataDir, 'thumbs', 'frame-1.webp');
+  await writeFile(framePath, Buffer.from('fake-frame'));
+  await writeFile(thumbPath, Buffer.from('fake-thumb'));
   db.create({ id: 'frame-1', type: 'frame', title: 'Motion study', site: 'generic',
-    folder: 'References', timestamp_sec: 12.9, source_url: `${origin}/mock-video.html`, file_path: 'frame.png' });
+    folder: 'References', timestamp_sec: 12.9, source_url: `${origin}/mock-video.html`,
+    file_path: framePath, thumb_path: thumbPath });
   db.addTag('frame-1', 'motion');
   db.create({ id: 'clip-1', type: 'clip', title: 'Color study', site: 'youtube',
     file_path: 'clip.mp4', source_url: `${origin}/mock-video.html`, clip_start_sec: 4 });
   await page.goto(origin);
   await expect(page.getByRole('heading', { name: 'Visual Library' })).toBeVisible();
-  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+  await expect(page.getByText('Waiting for extension', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Connect browser extension' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy pairing token' })).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(2);
   await page.getByRole('button', { name: 'Timeline' }).click();
   await expect(page.getByRole('heading', { name: /UTC\+8/ }).first()).toBeVisible();
   await page.getByLabel('Search', { exact: true }).fill('Motion');
   await expect(page.getByRole('article')).toHaveCount(1);
   await expect(page.getByRole('link', { name: /jump back/i })).toHaveAttribute('href', `${origin}/mock-video.html#t=12`);
-  await page.locator('summary').click();
-  await page.getByLabel('Pairing token').fill('test-pairing-token');
-  await page.getByRole('button', { name: 'Apply token' }).click();
-  await page.locator('summary').click();
   await page.getByRole('button', { name: 'Edit Motion study' }).click();
   await page.getByLabel('Folder / Collection').fill('Projects');
   await page.getByRole('textbox', { name: /Tags/ }).fill('color');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('generic / Projects')).toBeVisible();
-  await expect(page.getByRole('listitem')).toHaveText('color');
+  await expect(page.getByRole('list', { name: 'Tags' }).getByRole('listitem')).toHaveText('color');
+
+  // Verify extension pairing switches UI automatically to Extension connected and hides guide/regenerate
+  const verify = await page.request.post(`${origin}/api/pairing/verify`, {
+    headers: { 'X-FrameVault-Token': token }
+  });
+  expect(verify.ok()).toBe(true);
+  await expect(page.getByText('Extension connected', { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect(page.getByRole('region', { name: 'Connect browser extension' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Regenerate token' })).toHaveCount(0);
+  await page.locator('summary', { hasText: 'Pairing' }).click();
+  await expect(page.getByRole('button', { name: 'Copy pairing token' })).toBeVisible();
+  await page.locator('summary', { hasText: 'Pairing' }).click();
+
+  // Delete Motion study via card Delete button + confirmation modal
+  await page.getByRole('button', { name: 'Delete Motion study' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Delete capture' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('article').filter({ hasText: 'Motion study' })).toHaveCount(0);
+  expect(db.get('frame-1')).toBeUndefined();
+  await expect(stat(framePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(stat(thumbPath)).rejects.toMatchObject({ code: 'ENOENT' });
+
   await page.getByLabel('Search', { exact: true }).clear();
   const clip = page.getByRole('article').filter({ hasText: 'Color study' });
   await expect(clip.getByRole('link', { name: /jump back/i })).toHaveAttribute('href', `${origin}/mock-video.html#t=4`);

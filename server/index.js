@@ -1,13 +1,14 @@
 import express from 'express';
 import cors from 'cors';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.js';
+import { loadConfig, writeTokenFile } from './config.js';
 import { openDb } from './db.js';
 import { ingestRouter, inputText } from './ingest.js';
-import { existingSafePath, httpError, requireLoopback, requireToken, safePath } from './security.js';
+import { existingSafePath, httpError, requireLocalWebOrigin, requireLoopback, requireToken, safePath } from './security.js';
 
 export function createApp(config = loadConfig()) {
   for (const dir of [config.libraryDir, config.thumbDir, config.uploadDir]) {
@@ -15,9 +16,52 @@ export function createApp(config = loadConfig()) {
   }
   const db = openDb(config.dbPath);
   const app = express();
+  let currentToken = config.token;
+  const isPaired = () => Boolean(db.getMeta('paired_at'));
+  const markPaired = () => db.setMeta('paired_at', new Date().toISOString());
+  const canRegenerate = () => !config.tokenFromEnv && Boolean(config.tokenPath);
   app.locals.db = db;
   app.disable('x-powered-by');
   app.use(requireLoopback);
+
+  const localPairing = express.Router();
+  localPairing.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  }, requireLocalWebOrigin);
+  localPairing.get('/status', (req, res) => {
+    res.json({
+      paired: isPaired(),
+      token: currentToken,
+      port: config.port,
+      canRegenerate: canRegenerate()
+    });
+  });
+  localPairing.post('/regenerate', express.json({ limit: '4kb' }), (req, res) => {
+    if (config.tokenFromEnv) {
+      throw httpError(400, 'Pairing token is fixed by FRAMEVAULT_TOKEN and cannot be regenerated');
+    }
+    if (!config.tokenPath) {
+      throw httpError(400, 'Pairing token file is not configured');
+    }
+    if (isPaired() && req.body?.force !== true) {
+      throw httpError(409, 'Pairing token cannot be regenerated while an extension is paired');
+    }
+    const nextToken = randomBytes(32).toString('hex');
+    writeTokenFile(config.tokenPath, nextToken);
+    currentToken = nextToken;
+    db.deleteMeta('paired_at');
+    res.json({ paired: false, token: currentToken, port: config.port });
+  });
+  localPairing.all(['/status', '/regenerate'], (req, res) => {
+    res.status(405).json({ error: 'Method not allowed' });
+  });
+  app.use('/api/pairing', (req, res, next) => {
+    const normalized = req.path.toLowerCase().replace(/\/+$/, '');
+    if (normalized === '/status' || normalized === '/regenerate') return localPairing(req, res, next);
+    next();
+  });
+
   app.use('/api', cors({
     origin: /^chrome-extension:\/\/[a-p]{32}$/,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -28,11 +72,19 @@ export function createApp(config = loadConfig()) {
     next();
   });
   app.get('/api/health', (req, res) => res.json({ ok: true }));
-  app.get('/api/pairing/info', (req, res) => res.json({ paired: true, tokenRequired: true, port: config.port }));
-  const authenticate = requireToken(config.token);
+  app.get('/api/pairing/info', (req, res) => res.json({
+    paired: isPaired(),
+    tokenRequired: true,
+    port: config.port
+  }));
+  const authenticate = requireToken(() => currentToken);
   app.use('/api', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') return next();
     authenticate(req, res, next);
+  });
+  app.post('/api/pairing/verify', (req, res) => {
+    markPaired();
+    res.json({ valid: true, paired: true, port: config.port });
   });
   app.use('/api/ingest', ingestRouter(config, db));
 
