@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, jumpUrl } from './api.js';
 
 const timeZone = 'Asia/Shanghai';
@@ -6,6 +6,12 @@ const dayFormat = new Intl.DateTimeFormat('en', {
   timeZone, dateStyle: 'long',
 });
 const typeLabels = { frame: 'Frame', cover: 'Cover', clip: 'Clip' };
+const statusLabels = {
+  checking: 'Checking',
+  offline: 'Offline',
+  waiting: 'Waiting for extension',
+  connected: 'Extension connected',
+};
 const filters = [
   { key: 'site', label: 'Source', all: 'All sources' },
   { key: 'type', label: 'Type', all: 'All types' },
@@ -29,7 +35,82 @@ function capturedAt(asset) {
   return Date.parse(typeof value === 'string' && value.includes(' ') ? value.replace(' ', 'T') + 'Z' : value);
 }
 
-function AssetCard({ asset, onPreview, onEdit }) {
+async function copyTokenText(text, inputRef) {
+  if (!text) return false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  const input = inputRef?.current;
+  if (!input) return false;
+  const previousType = input.type;
+  try {
+    input.type = 'text';
+    input.focus();
+    input.select();
+    input.setSelectionRange(0, text.length);
+    return Boolean(document.execCommand?.('copy'));
+  } catch {
+    return false;
+  } finally {
+    input.type = previousType;
+  }
+}
+
+function TokenCopyControl({ token, inputId, compact = false }) {
+  const [revealed, setRevealed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
+  const inputRef = useRef(null);
+  const timerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  useEffect(() => {
+    setCopied(false);
+    setCopyError('');
+  }, [token]);
+
+  async function copy() {
+    setCopyError('');
+    const ok = await copyTokenText(token, inputRef);
+    if (ok) {
+      setCopied(true);
+      clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 2000);
+    } else {
+      setRevealed(true);
+      setCopyError('Copy failed — select the token and copy it manually.');
+      requestAnimationFrame(() => inputRef.current?.select());
+    }
+  }
+
+  return <div className={compact ? 'token-control compact' : 'token-control'}>
+    <div className="token-row">
+      <input
+        id={inputId}
+        ref={inputRef}
+        className="token-field"
+        type={revealed ? 'text' : 'password'}
+        value={token}
+        readOnly
+        aria-label="Pairing token"
+        onFocus={(e) => revealed && e.target.select()}
+      />
+      <button type="button" onClick={() => setRevealed((value) => !value)} aria-pressed={revealed}>
+        {revealed ? 'Hide' : 'Show'}
+      </button>
+      <button type="button" className="primary" onClick={copy} disabled={!token}>
+        {copied ? 'Copied ✓' : 'Copy pairing token'}
+      </button>
+    </div>
+    {copyError && <p className="error-text" role="alert">{copyError}</p>}
+  </div>;
+}
+
+function AssetCard({ asset, onPreview, onEdit, onDelete }) {
   const [image, setImage] = useState(() => api.thumb(asset.id));
   const title = titleOf(asset);
   const source = jumpUrl(asset.source_url, asset.clip_start_sec ?? asset.timestamp_sec);
@@ -56,7 +137,10 @@ function AssetCard({ asset, onPreview, onEdit }) {
         {source
           ? <a className="jump" href={source} target="_blank" rel="noopener noreferrer">Jump back ↗</a>
           : <span className="metadata">Source unavailable</span>}
-        <button onClick={() => onEdit(asset)} aria-label={`Edit ${title}`}>Edit</button>
+        <div className="action-buttons">
+          <button onClick={() => onEdit(asset)} aria-label={`Edit ${title}`}>Edit</button>
+          <button className="danger" onClick={() => onDelete(asset)} aria-label={`Delete ${title}`}>Delete</button>
+        </div>
       </div>
     </div>
   </article>;
@@ -102,36 +186,87 @@ function Editor({ asset, onClose, onSave }) {
       <label>Tags <span className="metadata">(comma-separated)</span>
         <input value={tags} onChange={(e) => setTags(e.target.value)} />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="error-text" role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
     </form>
   </Modal>;
 }
 
+function ConfirmDelete({ asset, onClose, onConfirm }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function remove() {
+    setBusy(true);
+    setError('');
+    try {
+      await onConfirm(asset.id);
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Modal title={`Delete ${titleOf(asset)}?`} onClose={onClose}>
+    <div className="form">
+      <p className="confirm-copy">
+        This will permanently delete this capture from your local library along with its original file and thumbnail on disk.
+      </p>
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className="danger-solid" onClick={remove} disabled={busy}>
+          {busy ? 'Deleting…' : 'Delete capture'}
+        </button>
+      </div>
+    </div>
+  </Modal>;
+}
+
 export default function App() {
-  const [token, setToken] = useState(() => sessionStorage.getItem('framevault-token') ?? '');
-  const [draft, setDraft] = useState(token);
-  const [status, setStatus] = useState('Checking');
+  const [token, setToken] = useState('');
+  const [canRegenerate, setCanRegenerate] = useState(false);
+  const [status, setStatus] = useState('checking');
   const [assets, setAssets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [pairingMessage, setPairingMessage] = useState('');
+  const [pairingError, setPairingError] = useState('');
+  const [regenerating, setRegenerating] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [query, setQuery] = useState('');
   const [selection, setSelection] = useState({});
   const [view, setView] = useState('grid');
   const [preview, setPreview] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+
+  const syncPairing = useCallback(async (signal) => {
+    try {
+      await api.health(signal);
+      const info = await api.pairingStatus(signal);
+      if (signal?.aborted) return;
+      setToken(info.token ?? '');
+      setCanRegenerate(Boolean(info.canRegenerate));
+      setStatus(info.paired ? 'connected' : 'waiting');
+      if (info.paired) {
+        setPairingMessage('');
+        setPairingError('');
+      }
+    } catch {
+      if (!signal?.aborted) setStatus('offline');
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    setStatus('Checking');
     setLoading(true);
     setError('');
-    api.health(signal)
-      .then(() => { if (!signal.aborted) setStatus('Connected'); })
-      .catch(() => { if (!signal.aborted) setStatus('Offline'); });
-    api.assets(token, signal)
+    syncPairing(signal);
+    api.assets('', signal)
       .then((items) => { if (!signal.aborted) setAssets(items); })
       .catch((err) => {
         if (!signal.aborted) {
@@ -141,7 +276,22 @@ export default function App() {
       })
       .finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [token, refresh]);
+  }, [refresh, syncPairing]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const onFocus = () => syncPairing(controller.signal);
+    window.addEventListener('focus', onFocus);
+    let timer = null;
+    if (status === 'waiting' || status === 'offline') {
+      timer = setInterval(() => syncPairing(controller.signal), 2000);
+    }
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', onFocus);
+      if (timer) clearInterval(timer);
+    };
+  }, [status, syncPairing]);
 
   const choices = useMemo(() => Object.fromEntries(filters.map(({ key }) => [
     key, [...new Set(assets.flatMap((asset) => asset[key] ?? []).filter(Boolean))].sort(),
@@ -188,29 +338,64 @@ export default function App() {
     }
   }
 
-  function pair(event) {
-    event.preventDefault();
-    sessionStorage.setItem('framevault-token', draft.trim());
-    setToken(draft.trim());
-    setRefresh((value) => value + 1);
+  async function removeAsset(id) {
+    await api.remove(id, token);
+    setAssets((items) => items.filter((item) => item.id !== id));
+  }
+
+  async function regenerate() {
+    setRegenerating(true);
+    setPairingError('');
+    setPairingMessage('');
+    try {
+      const info = await api.regenerateToken();
+      setToken(info.token);
+      setStatus(info.paired ? 'connected' : 'waiting');
+      setPairingMessage('New pairing token generated. Copy and paste it into the extension.');
+    } catch (err) {
+      setPairingError(err.message);
+    } finally {
+      setRegenerating(false);
+    }
   }
 
   return <>
     <header className="topbar">
       <div className="brand"><span aria-hidden="true" className="logo">◫</span> FrameVault</div>
       <div className="connection">
-        <span className={`status ${status.toLowerCase()}`} role="status"><span />{status}</span>
-        <details className="pairing">
-          <summary>Pairing token</summary>
-          <form className="form" onSubmit={pair}>
-            <p>Enter the pairing token provided by your Local Companion.</p>
-            <label>Pairing token<input type="password" value={draft} onChange={(e) => setDraft(e.target.value)} autoComplete="off" /></label>
-            <button className="primary">Apply token</button>
-          </form>
-        </details>
+        <span className={`status ${status}`} role="status"><span />{statusLabels[status]}</span>
+        {status === 'connected' && <details className="pairing">
+          <summary>Pairing</summary>
+          <div className="pairing-panel">
+            <p>Copy this pairing token to connect another browser or profile.</p>
+            <TokenCopyControl token={token} inputId="pairing-token-menu" compact />
+          </div>
+        </details>}
       </div>
     </header>
     <main>
+      {status === 'waiting' && <section className="pairing-banner" aria-label="Connect browser extension">
+        <div className="pairing-banner-head">
+          <div>
+            <h2>Pair your browser extension</h2>
+            <p className="metadata">Complete these two quick steps to send captures directly into your local library.</p>
+          </div>
+          {canRegenerate && <button type="button" onClick={regenerate} disabled={regenerating}>
+            {regenerating ? 'Regenerating…' : 'Regenerate token'}
+          </button>}
+        </div>
+        <ol className="pairing-steps">
+          <li>
+            <strong>Step 1:</strong> Copy your pairing token
+            <TokenCopyControl token={token} inputId="pairing-token-banner" />
+          </li>
+          <li>
+            <strong>Step 2:</strong> Click the FrameVault extension icon in your browser toolbar, paste the token, and connect.
+          </li>
+        </ol>
+        {pairingMessage && <p className="pairing-note" role="status">{pairingMessage}</p>}
+        {pairingError && <p className="error-text" role="alert">{pairingError}</p>}
+      </section>}
       <div className="title-row">
         <h1>Visual Library</h1>
         <div className="switch" role="group" aria-label="Library view">
@@ -237,7 +422,7 @@ export default function App() {
           {[...groups.timeline].map(([day, items]) => <section key={day} className="capture-section">
             {day && <h2>{day} <small>UTC+8</small></h2>}
             <div className="grid">
-              {items.map((asset) => <AssetCard key={asset.id} asset={asset} onPreview={setPreview} onEdit={setEditing} />)}
+              {items.map((asset) => <AssetCard key={asset.id} asset={asset} onPreview={setPreview} onEdit={setEditing} onDelete={setDeleting} />)}
             </div>
           </section>)}
         </>}
@@ -246,5 +431,6 @@ export default function App() {
       <video className="preview" src={api.media(preview.id)} controls autoPlay playsInline />
     </Modal>}
     {editing && <Editor asset={editing} onClose={() => setEditing(null)} onSave={save} />}
+    {deleting && <ConfirmDelete asset={deleting} onClose={() => setDeleting(null)} onConfirm={removeAsset} />}
   </>;
 }

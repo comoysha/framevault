@@ -26,9 +26,16 @@ form.onsubmit = async (event) => {
   event.preventDefault();
   try {
     const siteRules = fv.validateSiteRules(JSON.parse(fields.rules.value));
-    await chrome.storage.local.set({
-      siteRules, companionPort: fields.port.valueAsNumber, companionToken: fields.token.value.trim()
-    });
-    status.textContent = 'Settings saved.';
+    const companionPort = fields.port.valueAsNumber;
+    const companionToken = fields.token.value.trim();
+    await chrome.storage.local.set({ siteRules, companionPort, companionToken });
+    const result = await fv.checkCompanionStatus({ companionPort, companionToken });
+    if (result.state === 'connected') {
+      status.textContent = 'Settings saved · Connected to Local Companion.';
+    } else if (result.state === 'needs-pairing') {
+      status.textContent = 'Settings saved · Invalid pairing token (401).';
+    } else {
+      status.textContent = 'Settings saved · Local Companion offline.';
+    }
   } catch (error) { status.textContent = error.message; }
 };

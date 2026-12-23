@@ -6,10 +6,11 @@ async function request(path, { token, method = 'GET', body, signal } = {}) {
     method, headers, signal, body: JSON.stringify(body),
   });
   if (!response.ok) {
+    const payload = await response.json().catch(() => null);
     if (response.status === 401 || response.status === 403) {
-      throw new Error('Check your pairing token and try again.');
+      throw new Error(payload?.error || 'Check your pairing token and try again.');
     }
-    throw new Error(`Companion request failed (${response.status}).`);
+    throw new Error(payload?.error || `Companion request failed (${response.status}).`);
   }
   return response.status === 204 ? null : response.json();
 }
@@ -18,6 +19,8 @@ const assetPath = (id) => `/assets/${encodeURIComponent(id)}`;
 
 export const api = {
   health: (signal) => request('/health', { signal }),
+  pairingStatus: (signal) => request('/pairing/status', { signal }),
+  regenerateToken: () => request('/pairing/regenerate', { method: 'POST' }),
   async assets(token, signal) {
     const payload = await request('/assets', { token, signal });
     return Array.isArray(payload) ? payload : payload.assets;
@@ -30,6 +33,9 @@ export const api = {
   }),
   folder: (id, folder, token) => request(assetPath(id), {
     method: 'PATCH', token, body: { folder },
+  }),
+  remove: (id, token) => request(assetPath(id), {
+    method: 'DELETE', token,
   }),
   media: (id) => `/api/media/${encodeURIComponent(id)}`,
   thumb: (id) => `/api/thumb/${encodeURIComponent(id)}`,

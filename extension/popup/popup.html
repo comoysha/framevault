@@ -1,9 +1,40 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>FrameVault</title>
-<link rel="stylesheet" href="../options/options.css"><script src="popup.js" defer></script></head>
-<body class="popup"><h1>FrameVault</h1>
-<button data-command="capture-frame">Capture frame</button>
-<button data-command="capture-cover">Capture cover</button>
-<button data-command="tools">Storyboard and clips</button>
-<button data-command="options">Settings</button>
+<link rel="stylesheet" href="../options/options.css">
+<script src="../core/companion-client.js" defer></script>
+<script src="popup.js" defer></script></head>
+<body class="popup">
+<header class="popup-header"><h1>FrameVault</h1></header>
+
+<section class="status-bar" data-state="checking" aria-live="polite">
+  <span class="status-summary">
+    <span class="status-dot" aria-hidden="true"></span>
+    <span id="status-label">Checking…</span>
+  </span>
+  <a id="open-library" class="inline-link" data-action="open-library" href="http://127.0.0.1:53320" hidden>Open library ↗</a>
+  <button id="retry-status" type="button" class="mini-button" data-action="retry" hidden>Retry</button>
+</section>
+
+<p id="offline-note" class="offline-note" hidden>Captures save to Downloads while offline.</p>
+
+<section id="pairing-card" class="pairing-card" aria-label="Pair extension" hidden>
+  <p id="pairing-hint" class="pairing-hint" hidden>Token invalid or expired. Paste the current token.</p>
+  <ol class="pairing-steps">
+    <li><a id="guide-open-library" class="inline-link" data-action="open-library" href="http://127.0.0.1:53320">Open Local Library ↗</a> &amp; copy token</li>
+    <li>Paste token below</li>
+  </ol>
+  <form id="pairing-form" class="pairing-form">
+    <label class="sr-only" for="pairing-token">Pairing token</label>
+    <input id="pairing-token" name="token" type="password" placeholder="Paste pairing token" autocomplete="off">
+    <button id="connect-button" type="submit">Connect</button>
+  </form>
+  <p id="pairing-error" class="pairing-error" role="alert" hidden></p>
+</section>
+
+<div class="popup-actions">
+  <button data-command="capture-frame">Capture frame</button>
+  <button data-command="capture-cover">Capture cover</button>
+  <button data-command="tools">Storyboard and clips</button>
+  <button data-command="options">Settings</button>
+</div>
 <output aria-live="polite"></output></body></html>
